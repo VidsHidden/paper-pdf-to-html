@@ -6,5 +6,6 @@ __pycache__/
 .env.*
 /automation/macos/config.json
 /automation/macos/zotero-nightly.log
+/automation/macos/zotero-watch.log
 /automation/macos/zotero-review-queue/
 /automation/macos/.zotero-*.lock

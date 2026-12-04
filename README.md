@@ -12,12 +12,18 @@
 
 先安装 Git 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。`uv run` 会按脚本声明准备 Python 环境和依赖，首次运行通常需要联网。选择 Chrome 本机翻译时需要 Chrome，扫描件 OCR 需要 Tesseract 和相应语言包。
 
-在 Codex 中使用时，将仓库克隆到[用户技能目录](https://developers.openai.com/codex/skills)。已有同名技能时，更新原来的那份即可。
+在 Codex 或 Antigravity 中使用时，可将仓库克隆到对应用户技能目录。已有同名技能时，更新原来的那份即可。
 
 ```sh
+# Codex 用户技能目录
 mkdir -p "$HOME/.agents/skills"
 git clone https://github.com/VidsHidden/paper-pdf-to-html.git \
   "$HOME/.agents/skills/paper-pdf-to-html"
+
+# Antigravity 全局技能目录
+mkdir -p "$HOME/.gemini/config/skills"
+git clone https://github.com/VidsHidden/paper-pdf-to-html.git \
+  "$HOME/.gemini/config/skills/paper-pdf-to-html"
 ```
 
 如果是用 `git clone` 安装的，从实际安装目录运行 `git pull --ff-only` 更新。使用命令行时，也可以把仓库克隆到任意目录，从仓库根目录运行下文命令。
@@ -45,7 +51,7 @@ uv run scripts/reader.py convert paper.pdf paper-en.html \
 | DeepSeek | `--translator deepseek` | macOS 上运行一次 `deepseek-setup`，用本机密码框保存 API 密钥。 |
 | 兼容 API | `--translator api` | 配置服务地址、模型和密钥。见 [兼容 API 配置](references/operation.md#ai-api-翻译)。 |
 
-使用 DeepSeek 时，在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建密钥，再从仓库根目录执行以下命令。后续运行从 macOS 登录钥匙串读取密钥。
+使用 DeepSeek 时，在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys) 创建密钥，再从仓库根目录执行以下命令。后续运行从 macOS 登录钥匙串读取密钥。如需指定模型或推理强度，可设置环境变量 `PAPER_HTML_DEEPSEEK_MODEL`（默认 `deepseek-flash`）与 `PAPER_HTML_DEEPSEEK_EFFORT`（如 `medium`）。
 
 ```sh
 uv run scripts/reader.py deepseek-setup
@@ -111,11 +117,16 @@ uv run scripts/reader.py verify paper-bilingual.html
 
 在浏览器打开附件，可使用拖拽调宽、图片放大等脚本功能。附件如何存储和同步见 [Zotero 官方说明](https://www.zotero.org/support/attaching_files)。
 
-### 接入定时批处理
+### 接入定时批处理与实时监听
 
-仓库附带 macOS 自动化脚本。每天北京时间 22:30 扫描指定 Zotero 分类，自动转换和审校尚无阅读版的本机 PDF，将通过验收的 HTML 作为存储附件写回原条目。
+仓库附带 macOS 自动化脚本，可接入 Zotero 桌面端本机 API，自动完成提取、审校、HTML 校验并将通过验收的阅读版作为存储附件写回原条目：
 
-参照 [macOS 安装与验收指南](references/zotero-macos.md) 操作。指南包含本机 API 授权、分类配置、前台单篇试跑、LaunchAgent 安装、22:28 唤醒设置、合盖验收及异常重跑。脚本、配置样例和术语库模板在 [automation/macos](automation/macos/)。
+- **每日定时与按需实时监听**：支持每天北京时间 22:30 定时扫描默认分类、用 `--collection` 临时运行任意分类，以及通过 `watch-install` / `watch-uninstall` 为指定分类开启后台实时监听（与夜间任务共享互斥锁，互不冲突）。
+- **并发与智能跳过**：支持 `workers` 多篇并发处理，以及 `skip_clean_source_review` 在提取报告无异常时跳过原文审校以提速。
+- **多后端降级与实时额度均衡**：支持按优先级配置 Antigravity CLI（`agy`）与 Codex CLI（`codex`）多模型降级链、20 分钟缓存的实时周额度对比决策，以及在双端周额度较低或全部模型不可用时自动启用 DeepSeek API（如 `deepseek-flash` / `medium`）兜底。
+- **双路备份与合盖防休眠**：支持每轮结束后将术语库、配置与候选术语自动推送到私人 Git 仓库、将成品 HTML 按论文标题增量镜像到网盘目录（如 OneDrive），并附带 `22:29:45` 定时唤醒与 Amphetamine 插电合盖防休眠方案。
+
+参照 [macOS 安装与验收指南](references/zotero-macos.md) 操作。指南包含本机 API 授权、分类与降级链配置、前台试跑、LaunchAgent 定时/实时监听安装、`22:29:45` 唤醒与合盖设置、双路备份及异常重跑。脚本、配置样例和术语库模板在 [automation/macos](automation/macos/)。
 
 ## 更多说明
 

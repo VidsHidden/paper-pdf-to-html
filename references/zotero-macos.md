@@ -46,8 +46,11 @@ agy --help
    | `codex` | 可选，备用 Codex CLI 绝对路径（默认自动查找 ChatGPT Mac 应用内的 `codex`）。 |
    | `model` | 可选，指定默认 `agy` 审校所用的模型标识。 |
    | `effort` | 可选，指定默认 `agy` 审校推理强度（`low`/`medium`/`high`/`xhigh`/`max`）。 |
-   | `review_backends` | 可选，按优先级排列的审校后端降级链（如 `[{"engine":"agy","model":"claude-sonnet-5-5-medium"},{"engine":"agy","model":"gpt-oss-120b-medium"},{"engine":"agy"},{"engine":"codex"}]`）。当某个后端额度耗尽、限流或不可用时自动切换下一个，且本轮后续论文会直接跳过已耗尽额度的后端。 |
-   | `quota_balance_tail` | 可选布尔值（默认 `false`）。设为 `true` 且最后两位为 `agy` 默认模型与 `codex` 时，仅在前面后端不可用而进入第 3/4 位前，实时查询 `agy /usage` 与 `codex app-server` 的周剩余额度及重置时间，按 `剩余周额度 / 距重置小时数` 自动优先使用额度更充裕或更快重置的一方。 |
+   | `review_backends` | 可选，按优先级排列的审校后端降级链（如 `[{"engine":"agy","model":"claude-sonnet-5-5-medium"},{"engine":"agy","model":"gemini-4-hydrogen-medium"},{"engine":"codex","model":"gpt-6-luna","effort":"medium"}]`）。`agy` 与 `codex` 均支持各自指定 `model` 和 `effort`。当某个后端额度耗尽、限流或不可用时自动切换下一个，且本轮后续论文会直接跳过已熔断的后端。 |
+   | `quota_balance_tail` | 可选布尔值（默认 `false`）。设为 `true` 且末尾两位为 `agy`（默认模型或 `gemini-*`）与 `codex` 时，仅在前面后端不可用而进入最后两位前，实时查询 `agy -p "/usage"` 与 `codex app-server` 的周剩余额度及重置时间，按 `剩余周额度 / 距重置小时数` 自动优先使用额度更充裕或更快重置的一方（结果缓存 20 分钟）。 |
+   | `workers` | 可选整数（`1–8`，默认 `1`）。同时并发处理的论文数量，多篇时提取与远程模型审校并发执行，本机翻译与 Zotero 回写自动加锁串行。 |
+   | `skip_clean_source_review` | 可选布尔值（默认 `false`）。设为 `true` 时，仅当 `extraction.json` 检出图注/标题/字符等异常才调用模型审校原文，提取干净的论文直接进入翻译与译文审校。 |
+   | `deepseek_fallback` | 可选对象（含 `enabled`、`model`、`effort`、`max_weekly_remaining`、`min_reset_hours`）。开启后，当 Gemini 与 Codex 的周剩余额度均低于 `max_weekly_remaining`（默认 `50`）且距重置均大于 `min_reset_hours`（默认 `84` 小时）时，或当其他所有审校模型均不可用时，自动切换 DeepSeek API（默认 `deepseek-flash` / `medium`）完成翻译。 |
    | `proxy` | 可选，本地 HTTP 代理地址（如 `http://127.0.0.1:7890`）。因为 `agy` 不自动读取 macOS 系统代理，若直连偶尔出现 `EOF`，填写后脚本会在代理端口在线时自动为 `agy` 注入 `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`，代理关闭时自动直连。 |
    | `glossary` | 可选，自定义个人术语库 `PDF2html-terminology.md` 的绝对路径（默认使用仓库内模板）。 |
    | `backup_git_dir` | 可选，本地私人 Git 仓库绝对路径。填写后每轮任务结束会自动将术语库、`config.json` 与候选术语同步并 `commit & push` 到该仓库（也可手动运行 `zotero-nightly.py backup`）。 |
@@ -93,6 +96,25 @@ tail -f automation/macos/zotero-nightly.log
 ```
 
 按 Ctrl-C 退出日志跟踪。后台测试的验收条件和前台相同，以原条目下出现并能打开存储附件为准。日志显示「待处理 0 份」只说明扫描完成。
+
+### 临时指定分类与实时监听（可选）
+
+如果只想临时跑一次其他 Zotero 分类，或对某个「收件箱/补充」分类开启实时监听（发现新 PDF 即自动转换，无需修改 `config.json`）：
+
+```sh
+# 临时检查或单次运行指定分类（不改动 config.json）
+/usr/bin/python3 automation/macos/zotero-nightly.py check --collection <分类KEY>
+/usr/bin/python3 automation/macos/zotero-nightly.py run --collection <分类KEY>
+
+# 安装并启动后台实时监听 LaunchAgent（默认每 30 秒轮询一次）
+/usr/bin/python3 automation/macos/zotero-nightly.py watch-install --collection <分类KEY> --interval 30
+
+# 查看实时日志 / 停止并卸载实时监听
+tail -f automation/macos/zotero-watch.log
+/usr/bin/python3 automation/macos/zotero-nightly.py watch-uninstall
+```
+
+实时监听使用独立的 `.zotero-watch.lock`，仅在真正开始转换时才会请求 `.zotero-nightly.lock`，与每天 22:30 的定时批处理互不冲突；单篇若处理失败会按 PDF 指纹跳过，不会每 30 秒重复空耗额度（更换新 PDF 或重启监听后自动恢复）。
 
 ## 5. 设置唤醒并做一次过夜验收
 

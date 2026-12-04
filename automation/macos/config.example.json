@@ -1,6 +1,15 @@
 {
   "collection_key": "REPLACE_ME",
+  "workers": 3,
+  "skip_clean_source_review": true,
   "quota_balance_tail": true,
+  "deepseek_fallback": {
+    "enabled": false,
+    "model": "deepseek-flash",
+    "effort": "medium",
+    "max_weekly_remaining": 50,
+    "min_reset_hours": 84
+  },
   "review_backends": [
     {
       "engine": "agy",
@@ -8,13 +17,12 @@
     },
     {
       "engine": "agy",
-      "model": "gpt-oss-120b-medium"
+      "model": "gemini-4-hydrogen-medium"
     },
     {
-      "engine": "agy"
-    },
-    {
-      "engine": "codex"
+      "engine": "codex",
+      "model": "gpt-6-luna",
+      "effort": "medium"
     }
   ]
 }

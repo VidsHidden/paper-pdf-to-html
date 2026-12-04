@@ -5,6 +5,7 @@ from http.client import HTTPException
 import fcntl
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -40,6 +41,9 @@ def load_config():
     if not CONFIG.is_file():
         raise RuntimeError(f"请创建 {CONFIG.name}，参见自动化安装说明。")
     config = json.loads(CONFIG.read_text(encoding="utf-8"))
+    override = os.environ.get("ZOTERO_COLLECTION_KEY", "").strip()
+    if override:
+        config["collection_key"] = override
     if not isinstance(config, dict) or not isinstance(config.get("collection_key"), str):
         raise RuntimeError("config.json 必须包含 collection_key 字符串。")
     try:

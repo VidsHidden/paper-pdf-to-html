@@ -224,7 +224,9 @@ def structure_references(dom):
         for sibling in heading.find_next_siblings():
             if re.fullmatch(r'h[1-6]',sibling.name or ''):
                 break
-            if 'page-anchor' not in sibling.get('class', []):
+            # Only extract blocks that the bibliography parser consumes.
+            # Publisher PDFs can place numbered figure plates after the references.
+            if sibling.name in ('p', 'li', 'ol', 'ul') and 'page-anchor' not in sibling.get('class', []):
                 body.append(sibling)
     else:
         return {}, {}
@@ -690,6 +692,10 @@ def place_figures(dom):
                 plate.insert_before(slot)
             else:
                 heading.insert_before(slot)
+        # A cross-page caption can contain a PDF page marker. Keep its anchor
+        # at the plate's original location in the article, not in the figure rail.
+        for page_anchor in list(plate.select('.page-anchor')):
+            plate.insert_before(page_anchor.extract())
         plate.extract()
         kept.append(plate)
     return kept

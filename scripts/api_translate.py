@@ -35,12 +35,20 @@ class Config:
     model: str
     key: str = field(repr=False)
     disable_thinking: bool = False
+    reasoning_effort: str = ''
 
     @classmethod
     def deepseek(cls):
         from deepseek_keychain import load_key
-        return cls('https://api.deepseek.com/chat/completions','deepseek-flash',
-                   load_key(),disable_thinking=True)
+        model = os.environ.get('PAPER_HTML_DEEPSEEK_MODEL', '').strip() or 'deepseek-flash'
+        effort = os.environ.get('PAPER_HTML_DEEPSEEK_EFFORT', '').strip()
+        return cls(
+            'https://api.deepseek.com/chat/completions',
+            model,
+            load_key(),
+            disable_thinking=(not effort),
+            reasoning_effort=effort,
+        )
 
     @classmethod
     def from_env(cls):
@@ -87,8 +95,12 @@ def request_json(config, prompt, data):
         {'role':'system','content':prompt},
         {'role':'user','content':json.dumps(data,ensure_ascii=False)},
     ]}
-    if config.disable_thinking:
+    if config.reasoning_effort:
+        payload['thinking']={'type':'enabled'}
+        payload['reasoning_effort']=config.reasoning_effort
+    elif config.disable_thinking:
         payload['thinking']={'type':'disabled'}
+    request_timeout = 120 if config.reasoning_effort else 45
     request=Request(config.endpoint,json.dumps(payload,ensure_ascii=False).encode(),
         {'Authorization':f'Bearer {config.key}','Content-Type':'application/json'},method='POST')
     # A provider redirect must never forward the API key or document to another URL.
@@ -96,7 +108,7 @@ def request_json(config, prompt, data):
     for attempt in range(3):
         delay=2**attempt
         try:
-            with opener.open(request,timeout=45) as response:
+            with opener.open(request,timeout=request_timeout) as response:
                 raw=response.read(2_000_001)
             break
         except HTTPError as exc:
@@ -173,7 +185,9 @@ def translate_api(rows, work, config, output):
     # Hash only. API secrets and source path are never written to the checkpoint.
     settings=[config.endpoint,config.model,GLOSSARY_PROMPT,TRANSLATION_PROMPT,title,abstract,
               [(row['id'],row['section']) for row in rows]]
-    if config.disable_thinking:
+    if config.reasoning_effort:
+        settings.append({'reasoning_effort': config.reasoning_effort})
+    elif config.disable_thinking:
         settings.append({'thinking':'disabled'})
     identity=fingerprint(settings)
     checkpoint=work/'api-cache'/f'{identity}.json'
