@@ -24,8 +24,8 @@ a, .refs, .meta, .cite { overflow-wrap: anywhere; }
 }
 
 .app {
-  --scale: 1; --rail-scale: 1; --ow: 15rem; --handle: 0px;
-  --preset-rail: 28rem;
+  --scale: .94; --rail-scale: 1.2; --ow: 15rem; --handle: 0px;
+  --preset-rail: 44rem;
   --rail-w: var(--user-rail, var(--preset-rail));
 }
 #size-0:checked ~ .app { --scale: .94; }

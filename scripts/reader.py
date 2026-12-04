@@ -771,17 +771,17 @@ def render(work,output,translation,mode):
 <html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{escape(title)}</title><style>{css}</style></head>
 <body id="top" class="no-js" data-mode="{mode if bilingual else 'en'}">
-<input class="switch" type="checkbox" id="outline-switch" checked>
+<input class="switch" type="checkbox" id="outline-switch">
 <input class="switch" type="checkbox" id="rail-switch" checked>
-<input class="switch" type="radio" name="reading-size" id="size-0">
-<input class="switch" type="radio" name="reading-size" id="size-1" checked>
+<input class="switch" type="radio" name="reading-size" id="size-0" checked>
+<input class="switch" type="radio" name="reading-size" id="size-1">
 <input class="switch" type="radio" name="reading-size" id="size-2">
 <input class="switch" type="radio" name="rail-width" id="rail-w-0">
-<input class="switch" type="radio" name="rail-width" id="rail-w-1" checked>
-<input class="switch" type="radio" name="rail-width" id="rail-w-2">
+<input class="switch" type="radio" name="rail-width" id="rail-w-1">
+<input class="switch" type="radio" name="rail-width" id="rail-w-2" checked>
 <input class="switch" type="radio" name="rail-size" id="rail-size-0">
-<input class="switch" type="radio" name="rail-size" id="rail-size-1" checked>
-<input class="switch" type="radio" name="rail-size" id="rail-size-2">
+<input class="switch" type="radio" name="rail-size" id="rail-size-1">
+<input class="switch" type="radio" name="rail-size" id="rail-size-2" checked>
 <input class="switch" type="radio" name="rail-size" id="rail-size-3">
 <div class="app">
 <header class="topbar">

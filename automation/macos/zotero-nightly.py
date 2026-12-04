@@ -557,6 +557,109 @@ def should_use_deepseek_fallback():
     return False, ""
 
 
+STRAY_SOURCE_RE = re.compile(r"legend on next page|caption on next page|\ufffd", re.I)
+
+
+def hoist_inline_page_anchors(text):
+    inline_re = re.compile(r'<span\b[^>]*\bclass="page-anchor"[^>]*\bid="page-(\d+)"[^>]*></span>\s*')
+    if "<span" not in text or "page-anchor" not in text:
+        return text
+    out_lines = []
+    changed = False
+    for line in text.splitlines():
+        found = inline_re.findall(line)
+        if found:
+            for num in found:
+                out_lines.append(f'<div aria-label="PDF page {num}" class="page-anchor" id="page-{num}"></div>')
+            line = inline_re.sub("", line)
+            changed = True
+        out_lines.append(line)
+    if not changed:
+        return text
+    suffix = "\n" if text.endswith("\n") else ""
+    return "\n".join(out_lines) + suffix
+
+
+def auto_heal_article_html(article):
+    if not article.is_file():
+        return False
+    original_text = article.read_text(encoding="utf-8")
+    text = original_text
+    if "\ufffd" in text:
+        text = re.sub(r"(\d+(?:\.\d+)?)\s*<sup>\s*\ufffd\s*</sup>\s*C", lambda m: m.group(1) + "\u00b0C", text)
+        text = re.sub(
+            r"(\b(?:at|to|from|below|above|by)\s+)\ufffd(\d+(?:\.\d+)?)\s*(?:<sup>\s*\u00b0\s*</sup>\s*C|\u00b0\s*C)",
+            lambda m: m.group(1) + "\u2212" + m.group(2) + "\u00b0C",
+            text,
+            flags=re.I,
+        )
+        text = re.sub(r"<sup>\s*\ufffd\s*</sup>", "<sup>\u2212</sup>", text)
+        text = re.sub(
+            r"\b(means?|mean|SD|SEM|\d+(?:\.\d+)?)\s*\ufffd\s*\+?\s*(SEM|SD|\d+(?:\.\d+)?)\b",
+            lambda m: f"{m.group(1)} \u00b1 {m.group(2)}",
+            text,
+        )
+        text = re.sub(
+            r"(\brandom\s+|\bmagnification\s+)\ufffd(\d{2,4})\b",
+            lambda m: f"{m.group(1)}\u00d7{m.group(2)}",
+            text,
+            flags=re.I,
+        )
+        text = re.sub(
+            r"([A-Za-z0-9]+)\ufffd(?=\s+(?:RNA|DNA|Green|Kit|Master|Reagent|Buffer|System)\b)",
+            lambda m: f"{m.group(1)}\u00ae",
+            text,
+        )
+        text = re.sub(
+            r"([A-Za-z0-9]+)<sup>\ufffd</sup>(?=\s+(?:RNA|DNA|Green|Kit|Master|Reagent|Buffer|System)\b)",
+            lambda m: f"{m.group(1)}<sup>\u00ae</sup>",
+            text,
+        )
+    text = hoist_inline_page_anchors(text)
+    if text != original_text:
+        temp = article.with_suffix(".heal.tmp")
+        temp.write_text(text, encoding="utf-8")
+        temp.replace(article)
+        return True
+    return False
+
+
+def heal_source_anomalies(work, original, fingerprint, audit, article):
+    if auto_heal_article_html(article):
+        save_json(audit, {"article_sha256": digest(article), "auto_healed": True})
+        print(f"已自动修复底稿常见符号乱码或行内页锚点：{original.name}", flush=True)
+    text = article.read_text(encoding="utf-8")
+    matches = list(STRAY_SOURCE_RE.finditer(text))
+    if not matches:
+        return True
+    snippets = [
+        text[max(0, m.start() - 70):min(len(text), m.end() + 70)]
+        for m in matches[:20]
+    ]
+    instructions = f"""仅修复当前目录 article.html 中残留的不可识别字符（\\ufffd）或跨页图注占位（legend/caption on next page）。
+原 PDF 文件：{json.dumps(original.name, ensure_ascii=False)}。
+待修复上下文片段（共 {len(matches)} 处，最多展示 20 处）：
+{json.dumps(snippets, ensure_ascii=False, indent=2)}
+请对照原 PDF 仅修补这些异常字符（常见为 ±、°、−、×、~、® 或跨页续写）在 article.html 中的对应位置，
+严禁改动其他无关段落、图表和 <div class="page-anchor"> 页锚点。修完确认 article.html 不再含 \\ufffd 或跨页占位后返回 status=ready；确实无法判断时返回 needs_review。"""
+    try:
+        review = run_review(work, "原文乱码自愈", instructions)
+    except (RuntimeError, subprocess.TimeoutExpired, OSError) as exc:
+        print(f"原文乱码自愈未完成（{exc}）。", flush=True)
+        return False
+    if digest(original) != fingerprint:
+        raise RuntimeError("工作目录中的源 PDF 内容发生变化。")
+    auto_heal_article_html(article)
+    save_json(audit, {"article_sha256": digest(article), "auto_healed": True})
+    if review["status"] != "ready":
+        return False
+    remaining = STRAY_SOURCE_RE.search(article.read_text(encoding="utf-8"))
+    if remaining is None:
+        print(f"AI 自愈已清除底稿残留乱码：{original.name}", flush=True)
+        return True
+    return False
+
+
 def try_deepseek_translation(work, original, fingerprint, audit, article, force_reason=None):
     if not DEEPSEEK_FALLBACK or not DEEPSEEK_FALLBACK.get("enabled"):
         return None
@@ -581,9 +684,13 @@ def try_deepseek_translation(work, original, fingerprint, audit, article, force_
         reader("translate", "--work", work, "--translator", "deepseek", env=ds_env)
         extraction_findings(work)
         rows = load_json(work / "translation-input.json")
-        if any(re.search(r"legend on next page|caption on next page|\ufffd", row["text"], re.I)
-               for row in rows):
-            return {"stage": "原文异常", "notes": ["审校后的原文仍含跨页图注占位或不可识别字符。"]}
+        if any(STRAY_SOURCE_RE.search(row["text"]) for row in rows):
+            if heal_source_anomalies(work, original, fingerprint, audit, article):
+                reader("translate", "--work", work, "--translator", "deepseek", env=ds_env)
+                extraction_findings(work)
+                rows = load_json(work / "translation-input.json")
+            if any(STRAY_SOURCE_RE.search(row["text"]) for row in rows):
+                return {"stage": "原文异常", "notes": ["审校后的原文仍含跨页图注占位或不可识别字符。"]}
         if digest(original) != fingerprint or load_json(audit)["article_sha256"] != digest(article):
             raise RuntimeError("译文生成期间原文底稿发生变化。")
         shutil.copyfile(work / "translations-deepseek.json", reviewed)
@@ -668,6 +775,7 @@ def source_instructions(original, findings):
 先检查 PDF 与底稿的标题、摘要、栏序、跨页正文、参考文献与全部图注。
 重点看图是否裁到了出版标记、漏面板或页间续文。必要时用本机工具从 PDF 渲染页面核对。
 保留原 PDF 和原始提取报告。把确认的问题修在 article.html，保留页锚点、图号、引用和内嵌图。
+同时清理 article.html 中所有乱码字符（\ufffd，常见为 ±、°、−、×、~、® 等），并保持 .page-anchor 为独立 <div> 标签。
 修改后不要把草稿当成完成。只有能确认原文底稿及图注完整时返回 status=ready。
 无法修复或有关键内容缺失时返回 status=needs_review，将具体页码和问题写入 notes。
 自动检查提示：{json.dumps(findings, ensure_ascii=False)}。"""
@@ -724,6 +832,10 @@ def prepare(work, source, fingerprint):
                 return None
             save_json(audit, {"article_sha256": digest(article)})
 
+    if auto_heal_article_html(article):
+        save_json(audit, {"article_sha256": digest(article), "auto_healed": True})
+        print(f"已自动修复底稿常见符号乱码或行内页锚点：{original.name}", flush=True)
+
     ds_result = try_deepseek_translation(work, original, fingerprint, audit, article)
     if ds_result is not None:
         return finish_deepseek_result(work, fingerprint, ds_result)
@@ -736,11 +848,19 @@ def prepare(work, source, fingerprint):
         print("本机机翻不可用，本篇由 Antigravity 对照原文补译。", flush=True)
     _, terms = extraction_findings(work)
     rows = load_json(work / "translation-input.json")
-    if any(re.search(r"legend on next page|caption on next page|�", row["text"], re.I)
-           for row in rows):
-        notes = ["审校后的原文仍含跨页图注占位或不可识别字符。"]
-        save_json(work / "review-status.json", {"stage": "原文异常", "findings": notes})
-        return None
+    if any(STRAY_SOURCE_RE.search(row["text"]) for row in rows):
+        if heal_source_anomalies(work, original, fingerprint, audit, article):
+            try:
+                with TRANSLATE_LOCK:
+                    reader("translate", "--work", work, "--translator", "local")
+            except subprocess.SubprocessError:
+                print("本机机翻不可用，本篇由 Antigravity 对照原文补译。", flush=True)
+            _, terms = extraction_findings(work)
+            rows = load_json(work / "translation-input.json")
+        if any(STRAY_SOURCE_RE.search(row["text"]) for row in rows):
+            notes = ["审校后的原文仍含跨页图注占位或不可识别字符。"]
+            save_json(work / "review-status.json", {"stage": "原文异常", "findings": notes})
+            return None
     draft = work / "translations.json"
     initial = load_json(draft) if draft.is_file() else {}
     mismatches = [f"{term['english']} → {term['chinese']}（{block}）"
@@ -835,6 +955,7 @@ def sync_backups():
                 ["git", "status", "--porcelain"],
                 cwd=BACKUP_GIT_DIR, text=True, capture_output=True, check=True,
             )
+            committed = False
             if status.stdout.strip():
                 stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M")
                 subprocess.run(["git", "add", "-A"], cwd=BACKUP_GIT_DIR, check=True)
@@ -842,6 +963,13 @@ def sync_backups():
                     ["git", "commit", "-m", f"Auto-backup glossary and metadata ({stamp})"],
                     cwd=BACKUP_GIT_DIR, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )
+                committed = True
+            ahead = subprocess.run(
+                ["git", "rev-list", "--count", "origin/main..HEAD"],
+                cwd=BACKUP_GIT_DIR, text=True, capture_output=True, check=False,
+            )
+            pending_push = ahead.returncode == 0 and (ahead.stdout or "").strip().isdigit() and int(ahead.stdout.strip()) > 0
+            if committed or pending_push:
                 subprocess.run(
                     ["git", "push", "origin", "main"],
                     cwd=BACKUP_GIT_DIR, env=agy_env(), check=True, timeout=60,
